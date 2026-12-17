@@ -1537,6 +1537,12 @@ function closeModal(id) { document.getElementById(id).classList.remove('show'); 
 // ============================================================
 var _deductSearched = false; // true เมื่อกดยืนยันพร้อมกรอกวันที่ครบแล้วเท่านั้น
 var _deductData = []; // cache ข้อมูลดิบทั้งหมด
+var EMP_BUY_TYPES = ['self', 'new'];
+
+function matchDeductType(r, type) {
+  var isEmpBuy = EMP_BUY_TYPES.indexOf(r.issueType) !== -1;
+  return type === 'self' ? isEmpBuy : !isEmpBuy;
+}
 
 function renderDeductionReport() {
   var col = '#b45309';
@@ -1562,6 +1568,10 @@ function renderDeductionReport() {
           '<option value="machine">Machine</option><option value="uniform">Uniform</option></select></div>' +
         '<div style="min-width:160px"><label>🏢 แผนก (ทั้งแผนก)</label>' +
           '<select id="rpt-dept"><option value="">-- ทั้งหมด --</option></select></div>' +
+        '<div style="min-width:200px"><label>📋 ประเภทการเบิก</label>' +
+          '<select id="rpt-type">' +
+          '<option value="self">พนักงานซื้อเอง</option>' +
+          '<option value="company">เบิกใช้งาน/นำมาเปลี่ยน</option></select></div>' +
       '</div>' +
       '<div style="display:flex;gap:8px">' +
         '<button class="btn btn-blue btn-sm" onclick="loadDeductData()">🔍 ยืนยัน / ค้นหา</button>' +
@@ -1579,7 +1589,7 @@ function renderDeductionReport() {
       '</table></div>' +
     '</div>' +
     '<div id="rpt-footer" style="position:fixed;bottom:0;left:0;right:0;background:#eacc25;color:#1e293b;padding:12px 24px;display:flex;justify-content:space-between;align-items:center;font-weight:bold;font-size:15px;box-shadow:0 -2px 10px rgba(0,0,0,.15);z-index:500">' +
-      '<span>💰 ยอดรวมเงินทั้งหมด </span><span id="rpt-total">— บาท</span>' +
+      '<span id="rpt-total-label">💰 ยอดรวมเงินทั้งหมด </span><span id="rpt-total">— บาท</span>' +
     '</div>';
 
   var emps = _cache['employees'];
@@ -1658,6 +1668,9 @@ function applyDeductFilter() {
   var empCode = ((document.getElementById('rpt-emp-val')||{}).value||'');
   var cat     = ((document.getElementById('rpt-cat')||{}).value||'');
   var dept    = ((document.getElementById('rpt-dept')||{}).value||'');
+  var type    = ((document.getElementById('rpt-type')||{}).value||'self');
+  var labelEl = document.getElementById('rpt-total-label');
+  if (labelEl) labelEl.textContent = type === 'self' ? '💰 ยอดรวมพนักงานซื้อเอง' : '💰 ยอดรวมค่าใช้จ่ายส่วนต้นทุน';
 
   var filtered = _deductData.filter(function(r) {
     var matchQ   = !q || (r.empName||'').toLowerCase().includes(q)
@@ -1668,7 +1681,7 @@ function applyDeductFilter() {
     var matchEmp  = !empCode || r.empCode === empCode;
     var matchCat  = !cat || r.stockType === cat;
     var matchDept = !dept || r.department === dept;
-    return matchQ && matchEmp && matchCat && matchDept;
+    return matchQ && matchEmp && matchCat && matchDept && matchDeductType(r, type);
   });
 
   var STOCK_LABEL = { office:'Office', machine:'Machine', uniform:'Uniform', medicine:'Medicine' };
@@ -1700,6 +1713,7 @@ function resetDeductFilter() {
     var el = document.getElementById(id); if(el) el.value='';
   });
   var s = document.getElementById('rpt-emp-search'); if(s) s.value='';
+  document.getElementById('rpt-type').value = 'self';
   _deductData = [];
   _deductSearched = false;
   applyDeductFilter();
@@ -1711,12 +1725,12 @@ function exportDeductExcel() {
   var empCode = ((document.getElementById('rpt-emp-val')||{}).value||'');
   var cat     = ((document.getElementById('rpt-cat')||{}).value||'');
   var dept    = ((document.getElementById('rpt-dept')||{}).value||'');
-
+  var type    = ((document.getElementById('rpt-type')||{}).value||'self');
   var filtered = _deductData.filter(function(r) {
     var matchQ   = !q || (r.empName||'').toLowerCase().includes(q) || (r.empCode||'').toLowerCase().includes(q)
                       || (r.department||'').toLowerCase().includes(q) || (r.itemName||'').toLowerCase().includes(q)
                       || (r.itemCode||'').toLowerCase().includes(q);
-    return matchQ && (!empCode || r.empCode === empCode) && (!cat || r.stockType === cat) && (!dept || r.department === dept);
+    return matchQ && (!empCode || r.empCode === empCode) && (!cat || r.stockType === cat) && (!dept || r.department === dept) && matchDeductType(r, type);
   });
 
   var BOM = '\uFEFF';
