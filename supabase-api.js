@@ -727,21 +727,26 @@ var SUPA_API = (function () {
 
       for (var i = 0; i < STOCK_TYPES.length; i++) {
         var st = STOCK_TYPES[i];
-        var q = sb.from(st + '_issue')
-          .select('id,date,emp_code,emp_name,department,item_code,item_name,qty,price_snapshot,total_amount,issue_type,note')
-          .in('issue_type', ['self', 'new']);
-        if (dateFrom) q = q.gte('date', dateFrom);
-        if (dateTo)   q = q.lte('date', dateTo);
-        var res = throwIfError(await q.order('date'));
+               // ดึงทุกประเภทการเบิก และแบ่งหน้าเพื่อไม่ให้ถูกตัดที่ลิมิตต่อครั้งของ Supabase
+        var data = [];
+        while (true) {
+          var q = sb.from(st + '_issue')
+            .select('id,date,emp_code,emp_name,department,item_code,item_name,qty,price_snapshot,total_amount,issue_type,note');
+          if (dateFrom) q = q.gte('date', dateFrom);
+          if (dateTo)   q = q.lte('date', dateTo);
+          var res = throwIfError(await q.order('date').order('id').range(data.length, data.length + 999));
+          if (!res.data || !res.data.length) break;
+          data = data.concat(res.data);
+        }
 
-        var itemCodes = [...new Set((res.data || []).map(function(r){ return r.item_code; }))];
+        var itemCodes = [...new Set(data.map(function(r){ return r.item_code; }))];
         var prodMap = {};
         if (itemCodes.length) {
           var pr = await sb.from('master_products').select('item_code,extra1').in('item_code', itemCodes);
           if (!pr.error) (pr.data || []).forEach(function(p){ prodMap[p.item_code] = p; });
         }
 
-        (res.data || []).forEach(function(r) {
+        data.forEach(function(r) {
           var prod = prodMap[r.item_code] || {};
           var unitPrice = Number(r.price_snapshot) || 0;
           var qty = Number(r.qty) || 0;
