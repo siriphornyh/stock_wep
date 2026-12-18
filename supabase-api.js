@@ -808,9 +808,13 @@ var SUPA_API = (function () {
 
   async function getDashboardReport(dateFrom, dateTo) {
     try {
-       products = await fetchAll(function () {
+      var TYPES = ['office','machine','uniform','medicine'];
+      var issueRows = [], receiveRows = [], products = [];
+      // ดึงข้อมูลขนานกัน (แบ่งหน้าทุกตาราง) เพื่อไม่ให้ถูกตัดที่ลิมิตต่อครั้งของ Supabase
+      try {
+        products = await fetchAll(function () {
           return sb.from('master_products').select('item_code,stock_type,price,unit,item_name,category,extra1,extra2').order('item_code');
-        });
+          });
       } catch (pe) { console.error('❌ prodRes error:', pe); }
 
       var issueResults = await Promise.all(TYPES.map(function (st) {
