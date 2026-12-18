@@ -289,10 +289,12 @@ var SUPA_API = (function () {
   // ============================================================
   async function getProducts(stockType) {
     try {
-      var q = sb.from("master_products").select("*");
-      if (stockType) q = q.eq("stock_type", stockType.toString().toUpperCase());
-      var res = throwIfError(await q.order("item_code"));
-      return { ok: true, data: (res.data || []).map(productFromRow) };
+      var rows = await fetchAll (function () {
+        var q = sb.from("master_products").select("*");
+        if (stockType) q = q.eq("stock_type", stockType.toString().toUpperCase());
+        return q.order("item_code");
+      });
+      return { ok: true, data: rows.map(productFromRow) };
     } catch (e) {
       return { ok: false, data: [], message: e.message };
     }
@@ -622,6 +624,19 @@ var SUPA_API = (function () {
     }
   }
 
+  // ดึงข้อมูลครบทุกแถว ทีละ 1,000 แถว 
+  async function fetchAll(buildQuery) {
+    var all = [], from = 0, size = 1000;
+    while (true) {
+      var res = throwIfError(await buildQuery().range(from, from + size - 1));
+      var rows = res.data || [];
+      all = all.concat(rows);
+      if (rows.length < size) break;
+      from += size;
+    }
+    return all;
+  }
+
   // ============================================================
   //  BALANCE — คำนวณยอดคงเหลือ Real-Time
   // ============================================================
@@ -631,15 +646,15 @@ var SUPA_API = (function () {
       var st = stockType.toLowerCase();
       if (!STOCK_NAME[st]) return { ok: false, message: "ไม่รู้จักประเภท: " + stockType };
 
-      var recRes = throwIfError(await sb.from(tbl(st, "receive")).select("item_code, qty"));
-      var issRes = throwIfError(await sb.from(tbl(st, "issue")).select("item_code, qty"));
+      var recData = await fetchAll(function () { return sb.from(tbl(st, "receive")).select("item_code, qty").order("id"); });
+      var issData = await fetchAll(function () { return sb.from(tbl(st, "issue")).select("item_code, qty").order("id"); });
 
       var inMap = {}, outMap = {};
-      (recRes.data || []).forEach(function (r) {
+      recData.forEach(function (r) {
         var code = r.item_code ? r.item_code.toString().trim() : "";
         if (code) inMap[code] = (inMap[code] || 0) + (Number(r.qty) || 0);
       });
-      (issRes.data || []).forEach(function (r) {
+      issData.forEach(function (r) {
         var code = r.item_code ? r.item_code.toString().trim() : "";
         if (code) outMap[code] = (outMap[code] || 0) + (Number(r.qty) || 0);
       });
@@ -793,33 +808,31 @@ var SUPA_API = (function () {
 
   async function getDashboardReport(dateFrom, dateTo) {
     try {
-      var TYPES = ['office','machine','uniform','medicine'];
-      var issueRows = [], receiveRows = [], products = [];
+       products = await fetchAll(function () {
+          return sb.from('master_products').select('item_code,stock_type,price,unit,item_name,category,extra1,extra2').order('item_code');
+        });
+      } catch (pe) { console.error('❌ prodRes error:', pe); }
 
-      // ดึงข้อมูลขนานกัน
-      var [prodRes, ...issueResults] = await Promise.all([
-        sb.from('master_products').select('item_code,stock_type,price,unit,item_name,category,extra1,extra2'),
-        ...TYPES.map(function(st) {
-          var cols = 'date,item_code,item_name,qty,price_snapshot,total_amount,issue_type,department'
-            + (st === 'machine' ? ',machine_code' : '');
-          var q = sb.from(st+'_issue').select(cols);
+      var issueResults = await Promise.all(TYPES.map(function (st) {
+        var cols = 'date,item_code,item_name,qty,price_snapshot,total_amount,issue_type,department'
+          + (st === 'machine' ? ',machine_code' : '');
+        return fetchAll(function () {
+          var q = sb.from(st + '_issue').select(cols);
           if (dateFrom) q = q.gte('date', dateFrom);
           if (dateTo)   q = q.lte('date', dateTo);
-          return q;
-        })
-      ]);
-      if (!prodRes.error) products = prodRes.data || [];
-      else console.error('❌ prodRes error:', prodRes.error);
+          return q.order('id');
+        });
+      }));
 
-      var receiveResults = await Promise.all(
-        TYPES.map(function(st) {
-          return sb.from(st+'_receive').select('item_code,qty,price,date').order('date',{ascending:false});
-        })
-      );
+      var receiveResults = await Promise.all(TYPES.map(function (st) {
+        return fetchAll(function () {
+          return sb.from(st + '_receive').select('item_code,qty,price,date').order('date', { ascending: false }).order('id', { ascending: false });
+        });
+      }));
 
-      TYPES.forEach(function(st, i) {
-        (issueResults[i].data || []).forEach(function(r) { r._stockType = st; issueRows.push(r); });
-        (receiveResults[i].data || []).forEach(function(r) { r._stockType = st; receiveRows.push(r); });
+      TYPES.forEach(function (st, i) {
+        issueResults[i].forEach(function (r) { r._stockType = st; issueRows.push(r); });
+        receiveResults[i].forEach(function (r) { r._stockType = st; receiveRows.push(r); });
       });
 
       return { ok: true, issueRows: issueRows, receiveRows: receiveRows, products: products };
